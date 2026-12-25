@@ -2,7 +2,7 @@
 
 use crate::config::{
     CalcMethod, Config, CountdownFormatPref, DockPositionPref, DockSlotPref, FontSizePref,
-    HighLatPref, MadhabPref, MAX_OFFSET_MINUTES, PillStylePref, PolarPref,
+    HighLatPref, MadhabPref, MAX_OFFSET_MINUTES, PillIconPref, PillStylePref, PolarPref,
 };
 use crate::domain::cities::{City, search_cities};
 use crate::domain::i18n::{UiLang, resolve_lang, ui_strings};
@@ -48,7 +48,8 @@ pub enum ControlId {
     PillStyleNext,
     FontSizePrev,
     FontSizeNext,
-    PillIconToggle,
+    PillIconPrev,
+    PillIconNext,
     CountdownFmtHm,
     CountdownFmtColon,
     ShowSecsPrev,
@@ -117,10 +118,15 @@ pub struct SettingsDraft {
     pub locating: bool,
     pub scroll_y: f32,
     pub hovered: Option<ControlId>,
+    pub saved_feedback: bool,
+    pub has_saved: bool,
 }
 
 impl SettingsDraft {
-    pub fn new(config: Config) -> Self {
+    pub fn new(mut config: Config) -> Self {
+        if !config.show_pill_icon {
+            config.pill_icon = PillIconPref::None;
+        }
         let lat_input = format!("{:.4}", config.location.latitude);
         let lon_input = format!("{:.4}", config.location.longitude);
         let city_results = search_cities("", MAX_CITY_RESULTS);
@@ -135,6 +141,8 @@ impl SettingsDraft {
             locating: false,
             scroll_y: 0.0,
             hovered: None,
+            saved_feedback: false,
+            has_saved: false,
         }
     }
 
@@ -155,15 +163,18 @@ impl SettingsDraft {
                 if self.search_query.chars().count() < 64 {
                     self.search_query.push(ch);
                     self.refresh_cities();
+                    self.saved_feedback = false;
                 }
             }
             Some(TextField::Latitude) => {
                 if is_coord_char(ch) && self.lat_input.len() < 16 {
                     self.lat_input.push(ch);
+                    self.saved_feedback = false;
                 }
             }
             Some(TextField::Longitude) if is_coord_char(ch) && self.lon_input.len() < 16 => {
                 self.lon_input.push(ch);
+                self.saved_feedback = false;
             }
             _ => {}
         }
@@ -172,16 +183,20 @@ impl SettingsDraft {
     pub fn handle_backspace(&mut self) {
         match self.focused {
             Some(TextField::Search) => {
-                self.search_query.pop();
+                if self.search_query.pop().is_some() {
+                    self.saved_feedback = false;
+                }
                 self.refresh_cities();
             }
             Some(TextField::Latitude) => {
-                self.lat_input.pop();
+                if self.lat_input.pop().is_some() {
+                    self.saved_feedback = false;
+                }
             }
-            Some(TextField::Longitude) => {
-                self.lon_input.pop();
+            Some(TextField::Longitude) if self.lon_input.pop().is_some() => {
+                self.saved_feedback = false;
             }
-            None => {}
+            _ => {}
         }
     }
 
@@ -221,6 +236,9 @@ impl SettingsDraft {
     }
 
     pub fn handle_click(&mut self, id: ControlId, lang: UiLang) -> ClickOutcome {
+        if !matches!(id, ControlId::SaveBtn | ControlId::CancelBtn) {
+            self.saved_feedback = false;
+        }
         match id {
             ControlId::SearchInput => {
                 self.focused = Some(TextField::Search);
@@ -272,7 +290,14 @@ impl SettingsDraft {
             ControlId::PillStyleNext => step_enum(&mut self.config.pill_style, PillStylePref::ALL, true),
             ControlId::FontSizePrev => step_enum(&mut self.config.font_size, FontSizePref::ALL, false),
             ControlId::FontSizeNext => step_enum(&mut self.config.font_size, FontSizePref::ALL, true),
-            ControlId::PillIconToggle => self.config.show_pill_icon = !self.config.show_pill_icon,
+            ControlId::PillIconPrev => {
+                step_enum(&mut self.config.pill_icon, PillIconPref::ALL, false);
+                self.config.show_pill_icon = self.config.pill_icon != PillIconPref::None;
+            }
+            ControlId::PillIconNext => {
+                step_enum(&mut self.config.pill_icon, PillIconPref::ALL, true);
+                self.config.show_pill_icon = self.config.pill_icon != PillIconPref::None;
+            }
             ControlId::CountdownFmtHm => self.config.countdown_format = CountdownFormatPref::Hm,
             ControlId::CountdownFmtColon => self.config.countdown_format = CountdownFormatPref::Colon,
             ControlId::ShowSecsPrev => self.step_show_seconds(false),
@@ -314,6 +339,8 @@ impl SettingsDraft {
                         self.config.location.timezone = None;
                     }
                     self.status_msg = None;
+                    self.saved_feedback = true;
+                    self.has_saved = true;
                     return ClickOutcome::Save(Box::new(self.config.clone()));
                 }
                 let s = ui_strings(lang);
@@ -542,7 +569,8 @@ pub fn build_layout(width: f32, height: f32, rtl: bool, draft: &SettingsDraft) -
     push(ControlId::FontSizePrev, RectF::new(ctrl_x, y, btn_sq, 30.0), true);
     push(ControlId::FontSizeNext, RectF::new(ctrl_x + ctrl_w - btn_sq, y, btn_sq, 30.0), true);
     y += 36.0;
-    push(ControlId::PillIconToggle, RectF::new(ctrl_x, y, ctrl_w, 30.0), true);
+    push(ControlId::PillIconPrev, RectF::new(ctrl_x, y, btn_sq, 30.0), true);
+    push(ControlId::PillIconNext, RectF::new(ctrl_x + ctrl_w - btn_sq, y, btn_sq, 30.0), true);
     y += 36.0;
     push(ControlId::CountdownFmtHm, RectF::new(ctrl_x, y, seg_w, 30.0), true);
     push(ControlId::CountdownFmtColon, RectF::new(ctrl_x + seg_w + 6.0, y, seg_w, 30.0), true);

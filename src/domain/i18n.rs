@@ -198,6 +198,8 @@ pub struct UiStrings {
     pub on: &'static str,
     pub off: &'static str,
     pub cancel: &'static str,
+    pub close: &'static str,
+    pub saved_ok: &'static str,
     pub save: &'static str,
 }
 
@@ -228,7 +230,7 @@ pub fn ui_strings(lang: UiLang) -> UiStrings {
             dock_position: "Position",
             pill_style: "Pill content",
             font_size: "Font size",
-            show_pill_icon: "Show pill icon",
+            show_pill_icon: "Pill icon",
             countdown_style: "Countdown format",
             show_seconds: "Show seconds under",
             seconds_off: "Never",
@@ -249,6 +251,8 @@ pub fn ui_strings(lang: UiLang) -> UiStrings {
             on: "On",
             off: "Off",
             cancel: "Cancel",
+            close: "Close",
+            saved_ok: "Saved",
             save: "Save",
         },
         UiLang::Ar => UiStrings {
@@ -276,7 +280,7 @@ pub fn ui_strings(lang: UiLang) -> UiStrings {
             dock_position: "الترتيب",
             pill_style: "محتوى الشريط",
             font_size: "حجم الخط",
-            show_pill_icon: "إظهار الأيقونة",
+            show_pill_icon: "أيقونة الشريط",
             countdown_style: "شكل العدّاد",
             show_seconds: "إظهار الثواني قبل",
             seconds_off: "أبداً",
@@ -297,6 +301,8 @@ pub fn ui_strings(lang: UiLang) -> UiStrings {
             on: "مفعّل",
             off: "معطّل",
             cancel: "إلغاء",
+            close: "إغلاق",
+            saved_ok: "تم الحفظ",
             save: "حفظ",
         },
     }

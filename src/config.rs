@@ -371,6 +371,34 @@ impl FontSizePref {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum PillIconPref {
+    #[default]
+    ByPrayer,
+    StaticMoon,
+    None,
+}
+
+impl PillIconPref {
+    pub const ALL: &'static [PillIconPref] = &[
+        PillIconPref::ByPrayer,
+        PillIconPref::StaticMoon,
+        PillIconPref::None,
+    ];
+
+    pub fn label(self, ar: bool) -> &'static str {
+        match (self, ar) {
+            (PillIconPref::ByPrayer, false) => "By prayer",
+            (PillIconPref::StaticMoon, false) => "Static moon",
+            (PillIconPref::None, false) => "No icon",
+            (PillIconPref::ByPrayer, true) => "حسب الصلاة",
+            (PillIconPref::StaticMoon, true) => "هلال ثابت",
+            (PillIconPref::None, true) => "بدون أيقونة",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PillStylePref {
     #[default]
     Full,
@@ -466,6 +494,8 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub show_pill_icon: bool,
     #[serde(default)]
+    pub pill_icon: PillIconPref,
+    #[serde(default)]
     pub pill_style: PillStylePref,
     #[serde(default)]
     pub font_size: FontSizePref,
@@ -507,6 +537,7 @@ impl Default for Config {
             dock_slot: DockSlotPref::default(),
             dock_position: DockPositionPref::default(),
             show_pill_icon: true,
+            pill_icon: PillIconPref::default(),
             pill_style: PillStylePref::default(),
             font_size: FontSizePref::default(),
             countdown_format: CountdownFormatPref::default(),
@@ -528,6 +559,14 @@ impl Default for Config {
 impl Config {
     pub fn clamped_notify_before_mins(&self) -> u8 {
         self.notify_before_mins.min(60)
+    }
+
+    pub fn effective_pill_icon(&self) -> PillIconPref {
+        if !self.show_pill_icon {
+            PillIconPref::None
+        } else {
+            self.pill_icon
+        }
     }
 }
 

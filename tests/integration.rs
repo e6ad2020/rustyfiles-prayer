@@ -281,7 +281,7 @@ fn config_roundtrip_and_atomic_publisher_cleanup() {
 #[test]
 fn widget_payload_matches_v1_contract_in_english_and_arabic() {
     const ALLOWED_ICONS: &[&str] = &[
-        "moon", "sun", "sunset", "sun-moon", "clock", "timer",
+        "moon", "sun", "sunset", "sun-moon", "cloud-sun", "cloud-moon", "clock", "timer",
         "bell", "bell-off", "calendar", "calendar-clock", "sparkles", "star", "puzzle",
     ];
     const ALLOWED_STATES: &[&str] = &["normal", "passed", "current", "next", "muted"];
@@ -507,10 +507,17 @@ fn settings_draft_arabic_input_city_pick_validation_and_rtl_layout() {
     draft.handle_click(ControlId::NotifyToggle, UiLang::En);
     draft.handle_click(ControlId::NotifyBeforeInc, UiLang::En);
     draft.handle_click(ControlId::AutostartToggle, UiLang::En);
+    assert!(!draft.saved_feedback);
+    assert!(!draft.has_saved);
     let saved = match draft.handle_click(ControlId::SaveBtn, UiLang::En) {
         ClickOutcome::Save(c) => *c,
         other => panic!("expected Save, got {other:?}"),
     };
+    assert!(draft.saved_feedback);
+    assert!(draft.has_saved);
+    draft.handle_click(ControlId::OffsetInc(0), UiLang::En);
+    assert!(!draft.saved_feedback);
+    assert!(draft.has_saved);
     assert_eq!(saved.madhab, MadhabPref::Hanafi);
     assert_eq!(saved.offsets.fajr, 1);
     assert!(saved.notifications_enabled);
@@ -530,8 +537,9 @@ fn settings_draft_arabic_input_city_pick_validation_and_rtl_layout() {
 
 #[test]
 fn dock_placement_and_display_controls_round_trip_and_drive_payload() {
-    use rustyfiles_prayer::config::{CountdownFormatPref, DockPositionPref, DockSlotPref, FontSizePref, PillStylePref};
+    use rustyfiles_prayer::config::{CountdownFormatPref, DockPositionPref, DockSlotPref, FontSizePref, PillIconPref, PillStylePref};
     use rustyfiles_prayer::domain::i18n::{qibla_text, ui_strings};
+    use rustyfiles_prayer::ipc::widget::icon_for_prayer;
     use rustyfiles_prayer::ui::model::{ControlId, SettingsDraft, build_layout};
 
     // Old config TOML missing new fields loads cleanly with safe defaults.
@@ -547,6 +555,7 @@ time_format_24h = false
     assert_eq!(legacy.dock_position, DockPositionPref::Before);
     assert_eq!(legacy.font_size, FontSizePref::Normal);
     assert!(legacy.show_pill_icon);
+    assert_eq!(legacy.pill_icon, PillIconPref::ByPrayer);
     assert_eq!(legacy.pill_style, PillStylePref::Full);
     assert_eq!(legacy.countdown_format, CountdownFormatPref::Hm);
     assert_eq!(legacy.show_seconds_under_secs, 60);
@@ -554,6 +563,22 @@ time_format_24h = false
     assert!(legacy.show_panel_countdown);
     assert!(legacy.show_panel_subtitle);
     assert!(legacy.show_panel_badges);
+
+    // Legacy show_pill_icon = false resolves to PillIconPref::None.
+    let legacy_no_icon = Config { show_pill_icon: false, ..Config::default() };
+    assert_eq!(legacy_no_icon.effective_pill_icon(), PillIconPref::None);
+    assert_eq!(SettingsDraft::new(legacy_no_icon).config.pill_icon, PillIconPref::None);
+
+    // All 6 prayers have distinct allowlisted icons.
+    let all_icons = [
+        icon_for_prayer(PrayerId::Fajr),
+        icon_for_prayer(PrayerId::Sunrise),
+        icon_for_prayer(PrayerId::Dhuhr),
+        icon_for_prayer(PrayerId::Asr),
+        icon_for_prayer(PrayerId::Maghrib),
+        icon_for_prayer(PrayerId::Isha),
+    ];
+    assert_eq!(all_icons, ["cloud-moon", "sun-moon", "sun", "cloud-sun", "sunset", "moon"]);
 
     // Arabic bidi markers protect degrees and signs from splitting.
     assert!(qibla_text(136.0, UiLang::Ar).contains("\u{200E}136°"));
@@ -582,7 +607,11 @@ time_format_24h = false
     assert_eq!(draft.config.font_size, FontSizePref::Large);
     draft.handle_click(ControlId::FontSizeNext, UiLang::Ar);
     assert_eq!(draft.config.font_size, FontSizePref::Xlarge);
-    draft.handle_click(ControlId::PillIconToggle, UiLang::Ar);
+    draft.handle_click(ControlId::PillIconNext, UiLang::Ar);
+    assert_eq!(draft.config.pill_icon, PillIconPref::StaticMoon);
+    draft.handle_click(ControlId::PillIconNext, UiLang::Ar);
+    assert_eq!(draft.config.pill_icon, PillIconPref::None);
+    assert!(!draft.config.show_pill_icon);
     draft.handle_click(ControlId::CountdownFmtColon, UiLang::Ar);
     draft.handle_click(ControlId::ShowSecsNext, UiLang::Ar);
     draft.handle_click(ControlId::ShowSunriseToggle, UiLang::Ar);
@@ -606,7 +635,8 @@ time_format_24h = false
             ControlId::PillStyleNext,
             ControlId::FontSizePrev,
             ControlId::FontSizeNext,
-            ControlId::PillIconToggle,
+            ControlId::PillIconPrev,
+            ControlId::PillIconNext,
             ControlId::CountdownFmtColon,
             ControlId::ShowSecsNext,
             ControlId::ShowSunriseToggle,
@@ -648,6 +678,13 @@ time_format_24h = false
     assert_eq!(panel.rows.len(), 5, "sunrise hidden");
     assert!(panel.rows.iter().all(|r| r.badge.is_none()), "badges hidden");
     assert!(!p_custom.pill.tooltip.as_deref().unwrap_or("").contains("القبلة"), "qibla hidden");
+
+    let cfg_moon = Config { pill_icon: PillIconPref::StaticMoon, ..Config::default() };
+    assert_eq!(build_widget_payload(&snap, &cfg_moon, UiLang::En, 42, 1000, now.as_second()).pill.icon.as_deref(), Some("moon"));
+
+    let cfg_by_prayer = Config { pill_icon: PillIconPref::ByPrayer, ..Config::default() };
+    let expected_icon = icon_for_prayer(snap.next.as_ref().unwrap().id);
+    assert_eq!(build_widget_payload(&snap, &cfg_by_prayer, UiLang::En, 42, 1000, now.as_second()).pill.icon.as_deref(), Some(expected_icon));
 
     let cfg_start_normal = Config { dock_position: DockPositionPref::Start, font_size: FontSizePref::Normal, ..Config::default() };
     let cfg_start_large = Config { dock_position: DockPositionPref::Start, font_size: FontSizePref::Large, ..Config::default() };

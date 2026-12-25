@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{APP_ID, Config, PillStylePref};
+use crate::config::{APP_ID, Config, PillIconPref, PillStylePref};
 use crate::domain::i18n::{
     self, UiLang, badge_next, badge_now, countdown_expired, countdown_prefix, countdown_units,
     footer_settings_label, panel_header, prayer_name, qibla_text, until_prayer,
@@ -11,7 +11,7 @@ pub const WIDGET_SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_TTL_SECS: u64 = 120;
 pub const DEFAULT_ORDER: i32 = 100;
 pub const SHOW_SECONDS_UNDER_SECS: u32 = 60;
-pub const MIN_WIDTH_UNITS: f32 = 92.0;
+pub const MIN_WIDTH_UNITS: f32 = 98.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WidgetFileV1 {
@@ -99,10 +99,12 @@ pub struct PanelDto {
 /// Maps each prayer to an allowlisted `rf-core::dock_widget::WidgetIcon` name.
 pub fn icon_for_prayer(id: PrayerId) -> &'static str {
     match id {
-        PrayerId::Fajr | PrayerId::Isha => "moon",
+        PrayerId::Fajr => "cloud-moon",
         PrayerId::Sunrise => "sun-moon",
-        PrayerId::Dhuhr | PrayerId::Asr => "sun",
+        PrayerId::Dhuhr => "sun",
+        PrayerId::Asr => "cloud-sun",
         PrayerId::Maghrib => "sunset",
+        PrayerId::Isha => "moon",
     }
 }
 
@@ -144,9 +146,9 @@ pub fn build_widget_payload(
             };
             let (primary, pill_cd, min_w) = match cfg.pill_style {
                 PillStylePref::Full => (full_primary.clone(), Some(cd), MIN_WIDTH_UNITS),
-                PillStylePref::NameAndTime => (full_primary.clone(), None, 84.0),
-                PillStylePref::NameAndCountdown => (next_name.to_string(), Some(cd), 84.0),
-                PillStylePref::CountdownOnly => (String::new(), Some(cd), 72.0),
+                PillStylePref::NameAndTime => (full_primary.clone(), None, 90.0),
+                PillStylePref::NameAndCountdown => (next_name.to_string(), Some(cd), 90.0),
+                PillStylePref::CountdownOnly => (String::new(), Some(cd), 78.0),
             };
             let tip = if cfg.show_qibla {
                 format!("{city} · {full_primary} · {qibla}")
@@ -195,6 +197,12 @@ pub fn build_widget_payload(
         });
     }
 
+    let resolved_icon = match cfg.effective_pill_icon() {
+        PillIconPref::None => None,
+        PillIconPref::StaticMoon => Some("moon".to_string()),
+        PillIconPref::ByPrayer => Some(pill_icon.to_string()),
+    };
+
     WidgetFileV1 {
         version: WIDGET_SCHEMA_VERSION,
         id: APP_ID.to_string(),
@@ -208,7 +216,7 @@ pub fn build_widget_payload(
         position: cfg.dock_position.as_wire_str().to_string(),
         order: DEFAULT_ORDER,
         pill: PillDto {
-            icon: cfg.show_pill_icon.then(|| pill_icon.to_string()),
+            icon: resolved_icon,
             icon_tint: "default".to_string(),
             primary_text,
             secondary_text: None,

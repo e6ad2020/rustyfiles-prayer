@@ -46,6 +46,7 @@ pub trait SettingsHost {
         look_path: Option<&Path>,
         cli_theme: Option<&str>,
         cli_lang: Option<&str>,
+        on_save: &mut dyn FnMut(&Config),
     ) -> bool;
 }
 
@@ -60,6 +61,7 @@ impl SettingsHost for StubSettingsHost {
         _look_path: Option<&Path>,
         _cli_theme: Option<&str>,
         _cli_lang: Option<&str>,
+        _on_save: &mut dyn FnMut(&Config),
     ) -> bool {
         eprintln!("rustyfiles-prayer: settings UI is available on Windows");
         false
@@ -150,8 +152,8 @@ pub fn run_daemon(
                 look_path.as_deref(),
                 opts.theme.as_deref(),
                 opts.lang.as_deref(),
+                &mut |updated| publish_saved(updated, cfg_path.as_deref(), opts, look_path.as_deref(), &publisher),
             ) {
-                save_and_sync(&cfg, cfg_path.as_deref());
                 continue;
             }
         }
@@ -160,27 +162,25 @@ pub fn run_daemon(
         let wait = next_wakeup_duration(now.as_second(), earliest, HEARTBEAT_SECS);
         match rx.recv_timeout(wait) {
             Ok(InstanceCommand::OpenSettings) => {
-                if settings_host.open_settings(
+                settings_host.open_settings(
                     &mut cfg,
                     look.as_ref(),
                     look_path.as_deref(),
                     opts.theme.as_deref(),
                     opts.lang.as_deref(),
-                ) {
-                    save_and_sync(&cfg, cfg_path.as_deref());
-                }
+                    &mut |updated| publish_saved(updated, cfg_path.as_deref(), opts, look_path.as_deref(), &publisher),
+                );
             }
             Ok(InstanceCommand::CustomAction(slug)) => {
                 if slug == "open_settings" {
-                    if settings_host.open_settings(
+                    settings_host.open_settings(
                         &mut cfg,
                         look.as_ref(),
                         look_path.as_deref(),
                         opts.theme.as_deref(),
                         opts.lang.as_deref(),
-                    ) {
-                        save_and_sync(&cfg, cfg_path.as_deref());
-                    }
+                        &mut |updated| publish_saved(updated, cfg_path.as_deref(), opts, look_path.as_deref(), &publisher),
+                    );
                 } else if slug == "refresh" {
                     continue;
                 }
@@ -188,6 +188,21 @@ pub fn run_daemon(
             Ok(InstanceCommand::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
+    }
+}
+
+fn publish_saved(
+    cfg: &Config,
+    cfg_path: Option<&Path>,
+    opts: &CliOptions,
+    look_path: Option<&Path>,
+    publisher: &WidgetPublisher,
+) {
+    save_and_sync(cfg, cfg_path);
+    let look = look_path.and_then(read_look);
+    let (_, _, payload, _) = build_now_snapshot(cfg, opts, look.as_ref(), Timestamp::now());
+    if let Err(e) = publisher.publish(&payload) {
+        eprintln!("rustyfiles-prayer: failed to publish widget JSON: {e}");
     }
 }
 

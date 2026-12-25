@@ -95,8 +95,9 @@ impl SettingsHost for Win32SettingsHost {
         look_path: Option<&Path>,
         cli_theme: Option<&str>,
         cli_lang: Option<&str>,
+        on_save: &mut dyn FnMut(&Config),
     ) -> bool {
-        match run_settings_window(config, look, look_path, cli_theme, cli_lang) {
+        match run_settings_window(config, look, look_path, cli_theme, cli_lang, on_save) {
             Some(updated) => {
                 *config = updated;
                 true
@@ -427,11 +428,25 @@ struct WindowState {
     alive: Arc<AtomicBool>,
     gfx: Option<GfxState>,
     saved: Option<Config>,
+    save_fn: unsafe fn(*mut std::ffi::c_void, &Config),
+    save_ctx: *mut std::ffi::c_void,
+}
+
+unsafe fn invoke_save_cb(ctx: *mut std::ffi::c_void, cfg: &Config) {
+    let cb = unsafe { &mut *(ctx as *mut &mut dyn FnMut(&Config)) };
+    cb(cfg);
 }
 
 impl WindowState {
     fn lang(&self) -> UiLang {
         self.draft.effective_lang(self.look_lang.as_deref(), self.cli_lang.as_deref())
+    }
+
+    fn apply_save(&mut self, cfg: Config) {
+        self.saved = Some(cfg.clone());
+        unsafe {
+            (self.save_fn)(self.save_ctx, &cfg);
+        }
     }
 
     fn apply_backdrop(&mut self) {
@@ -765,7 +780,13 @@ impl WindowState {
             ControlId::FontSizePrev,
             ControlId::FontSizeNext,
         );
-        draw_toggle_row(ControlId::PillIconToggle, strings.show_pill_icon, self.draft.config.show_pill_icon);
+        draw_stepper_row(
+            y_dock + 144.0,
+            strings.show_pill_icon,
+            self.draft.config.effective_pill_icon().label(rtl),
+            ControlId::PillIconPrev,
+            ControlId::PillIconNext,
+        );
         draw_pair_row(
             y_dock + 180.0,
             strings.countdown_style,
@@ -850,7 +871,12 @@ impl WindowState {
                 None,
             );
         }
-        draw_btn(ControlId::CancelBtn, strings.cancel, false);
+        if self.draft.saved_feedback {
+            let msg_rect = RectF::new(plan.content_x, fy + 11.0, (plan.content_w - 228.0).max(60.0), 34.0)
+                .mirror_in(plan.content_x, plan.content_w, rtl);
+            gfx.draw_text(strings.saved_ok, msg_rect, &gfx.fmt_body, &b_accent);
+        }
+        draw_btn(ControlId::CancelBtn, if self.draft.has_saved { strings.close } else { strings.cancel }, false);
         draw_btn(ControlId::SaveBtn, strings.save, true);
 
         let _ = &gfx.fmt_trailing;
@@ -885,10 +911,7 @@ impl WindowState {
                 let _ = DestroyWindow(self.hwnd);
             },
             ClickOutcome::Save(cfg) => {
-                self.saved = Some(*cfg);
-                unsafe {
-                    let _ = DestroyWindow(self.hwnd);
-                }
+                self.apply_save(*cfg);
             }
         }
         self.paint();
@@ -924,6 +947,7 @@ fn run_settings_window(
     look_path: Option<&Path>,
     cli_theme: Option<&str>,
     cli_lang: Option<&str>,
+    mut on_save: &mut dyn FnMut(&Config),
 ) -> Option<Config> {
     init_dpi_awareness();
     let class_name = w!("RustyfilesPrayerSettings");
@@ -988,6 +1012,7 @@ fn run_settings_window(
     let gfx = GfxState::new(hwnd, cw, ch, dpi, &theme, lang.is_ar());
     let look_mtime = look_path.and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
 
+    let save_ctx = (&mut on_save as *mut &mut dyn FnMut(&Config)) as *mut std::ffi::c_void;
     let mut state = Box::new(WindowState {
         hwnd,
         draft,
@@ -1003,6 +1028,8 @@ fn run_settings_window(
         alive: Arc::new(AtomicBool::new(true)),
         gfx,
         saved: None,
+        save_fn: invoke_save_cb,
+        save_ctx,
     });
     state.apply_backdrop();
 
@@ -1156,11 +1183,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             } else if vk == VK_RETURN.0 {
                 let lang = state.lang();
                 if let ClickOutcome::Save(cfg) = state.draft.handle_click(ControlId::SaveBtn, lang) {
-                    state.saved = Some(*cfg);
-                    unsafe { let _ = DestroyWindow(hwnd); }
-                } else {
-                    state.paint();
+                    state.apply_save(*cfg);
                 }
+                state.paint();
                 return LRESULT(0);
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
