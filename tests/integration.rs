@@ -527,3 +527,125 @@ fn settings_draft_arabic_input_city_pick_validation_and_rtl_layout() {
     assert_eq!(ltr.hit_test(save_ltr.x + 10.0, save_ltr.y + 10.0, 0.0), Some(ControlId::SaveBtn));
     assert_eq!(rtl.hit_test(save_rtl.x + 10.0, save_rtl.y + 10.0, 0.0), Some(ControlId::SaveBtn));
 }
+
+#[test]
+fn dock_placement_and_display_controls_round_trip_and_drive_payload() {
+    use rustyfiles_prayer::config::{CountdownFormatPref, DockPositionPref, DockSlotPref, PillStylePref};
+    use rustyfiles_prayer::domain::i18n::{qibla_text, ui_strings};
+    use rustyfiles_prayer::ui::model::{ControlId, SettingsDraft, build_layout};
+
+    // Old config TOML missing new fields loads cleanly with safe defaults.
+    let legacy: Config = toml::from_str(
+        r#"
+method = "egyptian"
+show_sunrise = true
+time_format_24h = false
+"#,
+    )
+    .expect("legacy TOML parses");
+    assert_eq!(legacy.dock_slot, DockSlotPref::Right);
+    assert_eq!(legacy.dock_position, DockPositionPref::Before);
+    assert!(legacy.show_pill_icon);
+    assert_eq!(legacy.pill_style, PillStylePref::Full);
+    assert_eq!(legacy.countdown_format, CountdownFormatPref::Hm);
+    assert_eq!(legacy.show_seconds_under_secs, 60);
+    assert!(legacy.show_qibla);
+    assert!(legacy.show_panel_countdown);
+    assert!(legacy.show_panel_subtitle);
+    assert!(legacy.show_panel_badges);
+
+    // Arabic bidi markers protect degrees and signs from splitting.
+    assert!(qibla_text(136.0, UiLang::Ar).contains("\u{200E}136°"));
+    let ar_ui = ui_strings(UiLang::Ar);
+    assert!(ar_ui.ramadan_uq.contains("\u{200E}+30"));
+
+    // Click through all new controls in SettingsDraft and verify TOML round-trip.
+    let mut draft = SettingsDraft::new(city_cfg(
+        "Cairo",
+        "القاهرة",
+        "Egypt",
+        30.0444,
+        31.2357,
+        "Africa/Cairo",
+        CalcMethod::Egyptian,
+    ));
+    draft.handle_click(ControlId::DockSlotLeft, UiLang::Ar);
+    draft.handle_click(ControlId::DockPosAfter, UiLang::Ar);
+    draft.handle_click(ControlId::PillIconToggle, UiLang::Ar);
+    draft.handle_click(ControlId::CountdownFmtColon, UiLang::Ar);
+    draft.handle_click(ControlId::ShowSecsNext, UiLang::Ar);
+    draft.handle_click(ControlId::ShowSunriseToggle, UiLang::Ar);
+    draft.handle_click(ControlId::ShowQiblaToggle, UiLang::Ar);
+    draft.handle_click(ControlId::ShowPanelCountdownToggle, UiLang::Ar);
+    draft.handle_click(ControlId::ShowPanelSubtitleToggle, UiLang::Ar);
+    draft.handle_click(ControlId::ShowPanelBadgesToggle, UiLang::Ar);
+
+    let toml_text = toml::to_string_pretty(&draft.config).expect("serialize");
+    let reloaded: Config = toml::from_str(&toml_text).expect("deserialize");
+    assert_eq!(reloaded, draft.config);
+
+    // Verify all new controls exist and hit-test cleanly in both LTR and RTL.
+    for rtl in [false, true] {
+        let plan = build_layout(520.0, 660.0, rtl, &draft);
+        assert!(plan.max_scroll > 0.0, "scrollbar should be active when content overflows");
+        for id in [
+            ControlId::DockSlotLeft,
+            ControlId::DockPosAfter,
+            ControlId::PillStyleNext,
+            ControlId::PillIconToggle,
+            ControlId::CountdownFmtColon,
+            ControlId::ShowSecsNext,
+            ControlId::ShowSunriseToggle,
+            ControlId::ShowQiblaToggle,
+            ControlId::ShowPanelCountdownToggle,
+            ControlId::ShowPanelSubtitleToggle,
+            ControlId::ShowPanelBadgesToggle,
+        ] {
+            let r = plan.find(id).expect("control rect present");
+            let hit_y = r.y - plan.scroll_rect.y + 4.0;
+            let scroll = (hit_y).max(0.0).min(plan.max_scroll);
+            let screen_y = r.y - scroll + r.h / 2.0;
+            assert_eq!(plan.hit_test(r.x + r.w / 2.0, screen_y, scroll), Some(id), "rtl={rtl} {id:?}");
+        }
+    }
+
+    // Verify payload reflects every style and toggle.
+    let tz = TimeZone::get("Africa/Cairo").unwrap();
+    let now = Timestamp::from_second(1_766_656_800).unwrap();
+    let snap = compute_snapshot(now, &draft.config, UiLang::Ar, &tz);
+
+    let p_custom = build_widget_payload(&snap, &draft.config, UiLang::Ar, 42, 1000, now.as_second());
+    assert_eq!(p_custom.dir, "rtl");
+    assert_eq!(p_custom.slot, "left");
+    assert_eq!(p_custom.position, "after");
+    assert_eq!(p_custom.pill.icon, None);
+    let cd = p_custom.pill.countdown.as_ref().unwrap();
+    assert_eq!(cd.format.as_deref(), Some("colon"));
+    assert_eq!(cd.unit_h.as_deref(), Some("س"));
+    assert_eq!(cd.unit_m.as_deref(), Some("د"));
+    assert_eq!(cd.unit_s.as_deref(), Some("ث"));
+    assert_eq!(cd.show_seconds_under_secs, 300);
+    let panel = p_custom.panel.as_ref().unwrap();
+    assert_eq!(panel.subtitle, None);
+    assert_eq!(panel.countdown_label, None);
+    assert_eq!(panel.countdown_target_unix, None);
+    assert_eq!(panel.rows.len(), 5, "sunrise hidden");
+    assert!(panel.rows.iter().all(|r| r.badge.is_none()), "badges hidden");
+    assert!(!p_custom.pill.tooltip.as_deref().unwrap_or("").contains("القبلة"), "qibla hidden");
+
+    let cfg_time = Config { pill_style: PillStylePref::NameAndTime, ..Config::default() };
+    let p_time = build_widget_payload(&snap, &cfg_time, UiLang::En, 42, 1000, now.as_second());
+    assert_eq!(p_time.dir, "ltr");
+    assert!(p_time.pill.countdown.is_none());
+    assert!(!p_time.pill.primary_text.is_empty());
+
+    let cfg_name_cd = Config { pill_style: PillStylePref::NameAndCountdown, ..Config::default() };
+    let p_name_cd = build_widget_payload(&snap, &cfg_name_cd, UiLang::En, 42, 1000, now.as_second());
+    assert!(p_name_cd.pill.countdown.is_some());
+    assert!(!p_name_cd.pill.primary_text.contains(':'));
+
+    let cfg_cd_only = Config { pill_style: PillStylePref::CountdownOnly, ..Config::default() };
+    let p_cd_only = build_widget_payload(&snap, &cfg_cd_only, UiLang::En, 42, 1000, now.as_second());
+    assert!(p_cd_only.pill.primary_text.is_empty());
+    assert!(p_cd_only.pill.countdown.is_some());
+}

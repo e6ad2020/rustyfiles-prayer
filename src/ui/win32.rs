@@ -15,8 +15,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
     D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_ROUNDED_RECT, D2D1CreateFactory, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Factory1,
-    ID2D1SolidColorBrush,
+    D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1_UNIT_MODE_DIPS, D2D1CreateFactory,
+    ID2D1Bitmap1, ID2D1DeviceContext, ID2D1Factory1, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
@@ -49,16 +49,18 @@ use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, Ope
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::UI::Controls::MARGINS;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_BACK, VK_CONTROL, VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, IDC_ARROW, LoadCursorW,
-    MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW, SetForegroundWindow,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_CHAR,
-    WM_DESTROY, WM_DPICHANGED, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_SIZE, WM_TIMER, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP,
-    WS_OVERLAPPEDWINDOW,
+    MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SW_SHOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, TranslateMessage, WM_APP, WM_CHAR, WM_DESTROY, WM_DPICHANGED, WM_GETMINMAXINFO,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SIZE, WM_TIMER,
+    WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{BOOL, Interface, PCWSTR, w};
 
@@ -104,12 +106,34 @@ impl SettingsHost for Win32SettingsHost {
     }
 }
 
+pub fn init_dpi_awareness() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
 fn to_wide(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(Some(0)).collect()
 }
 
 fn d2d_color(c: ColorRgba) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: c.r, g: c.g, b: c.b, a: c.a }
+}
+
+fn snap_px(v: f32, scale: f32) -> f32 {
+    (v * scale).round() / scale
+}
+
+fn snap_hairline(v: f32, scale: f32) -> f32 {
+    ((v * scale).round() + 0.5) / scale
+}
+
+fn snap_rect(r: RectF, scale: f32) -> RectF {
+    let x1 = snap_px(r.x, scale);
+    let y1 = snap_px(r.y, scale);
+    let x2 = snap_px(r.x + r.w, scale);
+    let y2 = snap_px(r.y + r.h, scale);
+    RectF::new(x1, y1, (x2 - x1).max(0.0), (y2 - y1).max(0.0))
 }
 
 fn d2d_rect(r: RectF) -> D2D_RECT_F {
@@ -204,7 +228,9 @@ impl GfxState {
         let d2d_device = unsafe { d2d_factory.CreateDevice(&dxgi_device) }.ok()?;
         let d2d_ctx = unsafe { d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE) }.ok()?;
         unsafe {
+            d2d_ctx.SetUnitMode(D2D1_UNIT_MODE_DIPS);
             d2d_ctx.SetDpi(dpi, dpi);
+            d2d_ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
 
         let dwrite: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.ok()?;
@@ -233,6 +259,10 @@ impl GfxState {
         Some(gfx)
     }
 
+    fn scale(&self) -> f32 {
+        (self.dpi / 96.0).max(1.0)
+    }
+
     fn bind_target(&mut self) -> Option<()> {
         let surface: IDXGISurface = unsafe { self.swap_chain.GetBuffer(0) }.ok()?;
         let props = D2D1_BITMAP_PROPERTIES1 {
@@ -248,7 +278,9 @@ impl GfxState {
         let bmp: ID2D1Bitmap1 = unsafe { self.d2d_ctx.CreateBitmapFromDxgiSurface(&surface, Some(&props)) }.ok()?;
         unsafe {
             self.d2d_ctx.SetTarget(&bmp);
+            self.d2d_ctx.SetUnitMode(D2D1_UNIT_MODE_DIPS);
             self.d2d_ctx.SetDpi(self.dpi, self.dpi);
+            self.d2d_ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
         Some(())
     }
@@ -256,16 +288,23 @@ impl GfxState {
     fn resize(&mut self, width_px: u32, height_px: u32, dpi: f32) {
         let w = width_px.max(1);
         let h = height_px.max(1);
-        self.dpi = dpi;
-        if w == self.width_px && h == self.height_px {
-            unsafe { self.d2d_ctx.SetDpi(dpi, dpi); }
+        let dpi_changed = (dpi - self.dpi).abs() > 0.1;
+        let size_changed = w != self.width_px || h != self.height_px;
+        if !size_changed && !dpi_changed {
             return;
         }
-        self.width_px = w;
-        self.height_px = h;
-        unsafe {
-            self.d2d_ctx.SetTarget(None);
-            let _ = self.swap_chain.ResizeBuffers(2, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, Default::default());
+        self.dpi = dpi;
+        if size_changed {
+            self.width_px = w;
+            self.height_px = h;
+            unsafe {
+                self.d2d_ctx.SetTarget(None);
+                let _ = self.swap_chain.ResizeBuffers(2, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, Default::default());
+            }
+        } else {
+            unsafe {
+                self.d2d_ctx.SetTarget(None);
+            }
         }
         let _ = self.bind_target();
         let _ = &self.d3d_device;
@@ -287,7 +326,7 @@ impl GfxState {
     }
 
     fn logical_size(&self) -> (f32, f32) {
-        let scale = (self.dpi / 96.0).max(1.0);
+        let scale = self.scale();
         (self.width_px as f32 / scale, self.height_px as f32 / scale)
     }
 
@@ -296,11 +335,12 @@ impl GfxState {
         if wide.is_empty() {
             return;
         }
+        let snapped = snap_rect(rect, self.scale());
         unsafe {
             self.d2d_ctx.DrawText(
                 &wide,
                 fmt,
-                &d2d_rect(rect),
+                &d2d_rect(snapped),
                 brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 Default::default(),
@@ -309,14 +349,19 @@ impl GfxState {
     }
 
     fn fill_rounded(&self, rect: RectF, radius: f32, brush: &ID2D1SolidColorBrush) {
+        let snapped = snap_rect(rect, self.scale());
         unsafe {
-            self.d2d_ctx.FillRoundedRectangle(&rounded_rect(rect, radius), brush);
+            self.d2d_ctx.FillRoundedRectangle(&rounded_rect(snapped, radius), brush);
         }
     }
 
     fn stroke_rounded(&self, rect: RectF, radius: f32, brush: &ID2D1SolidColorBrush, width: f32) {
+        let scale = self.scale();
+        let half = 0.5 / scale;
+        let s = snap_rect(rect, scale);
+        let inset = RectF::new(s.x + half, s.y + half, (s.w - 2.0 * half).max(0.0), (s.h - 2.0 * half).max(0.0));
         unsafe {
-            self.d2d_ctx.DrawRoundedRectangle(&rounded_rect(rect, radius), brush, width, None);
+            self.d2d_ctx.DrawRoundedRectangle(&rounded_rect(inset, radius), brush, width, None);
         }
     }
 }
@@ -532,24 +577,27 @@ impl WindowState {
         };
 
         // --- Header ---
+        let scale = gfx.scale();
         let hdr_title = RectF::new(plan.content_x, 8.0, plan.content_w, 24.0);
         let hdr_sub = RectF::new(plan.content_x, 30.0, plan.content_w, 18.0);
         gfx.draw_text(strings.title, hdr_title, &gfx.fmt_title, &b_text);
         gfx.draw_text(strings.subtitle, hdr_sub, &gfx.fmt_small, &b_sec);
+        let hdr_line_y = snap_hairline(HEADER_H, scale);
         unsafe {
             ctx.DrawLine(
-                windows_numerics::Vector2 { X: 0.0, Y: HEADER_H },
-                windows_numerics::Vector2 { X: width, Y: HEADER_H },
+                windows_numerics::Vector2 { X: 0.0, Y: hdr_line_y },
+                windows_numerics::Vector2 { X: width, Y: hdr_line_y },
                 &b_div,
-                1.0,
+                1.0 / scale,
                 None,
             );
         }
 
         // --- Scrollable body ---
+        let scroll_y = snap_px(self.draft.scroll_y, scale);
         unsafe {
-            ctx.PushAxisAlignedClip(&d2d_rect(plan.scroll_rect), windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            ctx.SetTransform(&windows_numerics::Matrix3x2::translation(0.0, -self.draft.scroll_y));
+            ctx.PushAxisAlignedClip(&d2d_rect(snap_rect(plan.scroll_rect, scale)), windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            ctx.SetTransform(&windows_numerics::Matrix3x2::translation(0.0, -scroll_y));
         }
 
         let draw_sec = |y: f32, label: &str| {
@@ -561,7 +609,7 @@ impl WindowState {
                 let fill = if active { &b_accent } else if hovered { &b_hover } else { &b_field };
                 let fg = if active { &b_on_accent } else { &b_text };
                 gfx.fill_rounded(r, 7.0, fill);
-                gfx.stroke_rounded(r, 7.0, if active { &b_accent } else { &b_border }, 1.0);
+                gfx.stroke_rounded(r, 7.0, if active { &b_accent } else { &b_border }, 1.0 / scale);
                 gfx.draw_text(label, r, &gfx.fmt_center, fg);
             }
         };
@@ -569,7 +617,7 @@ impl WindowState {
             if let Some(r) = plan.find(id) {
                 let focused = self.draft.focused == Some(field);
                 gfx.fill_rounded(r, 7.0, &b_field);
-                gfx.stroke_rounded(r, 7.0, if focused { &b_accent } else { &b_border }, if focused { 1.5 } else { 1.0 });
+                gfx.stroke_rounded(r, 7.0, if focused { &b_accent } else { &b_border }, if focused { 1.5 / scale } else { 1.0 / scale });
                 let inner = RectF::new(r.x + 10.0, r.y, (r.w - 20.0).max(0.0), r.h);
                 if text.is_empty() {
                     gfx.draw_text(placeholder, inner, &gfx.fmt_body, &b_sec);
@@ -598,6 +646,12 @@ impl WindowState {
                 gfx.draw_text(label, lbl, &gfx.fmt_body, &b_text);
                 draw_btn(id, if on { strings.on } else { strings.off }, on);
             }
+        };
+        let draw_pair_row = |y: f32, label: &str, left_id: ControlId, left_lbl: &str, left_on: bool, right_id: ControlId, right_lbl: &str, right_on: bool| {
+            let lbl = RectF::new(plan.content_x, y, plan.content_w * 0.44, 30.0).mirror_in(plan.content_x, plan.content_w, rtl);
+            gfx.draw_text(label, lbl, &gfx.fmt_body, &b_text);
+            draw_btn(left_id, left_lbl, left_on);
+            draw_btn(right_id, right_lbl, right_on);
         };
 
         // Location section
@@ -632,10 +686,16 @@ impl WindowState {
         draw_sec(plan.sec_calc_y, strings.sec_calculation);
         let y_calc = plan.sec_calc_y + 22.0;
         draw_stepper_row(y_calc, strings.method, self.draft.config.method.short_name(rtl), ControlId::MethodPrev, ControlId::MethodNext);
-        let madhab_lbl = RectF::new(plan.content_x, y_calc + 36.0, plan.content_w * 0.44, 30.0).mirror_in(plan.content_x, plan.content_w, rtl);
-        gfx.draw_text(strings.madhab, madhab_lbl, &gfx.fmt_body, &b_text);
-        draw_btn(ControlId::MadhabShafi, crate::config::MadhabPref::Shafi.label(rtl), self.draft.config.madhab == crate::config::MadhabPref::Shafi);
-        draw_btn(ControlId::MadhabHanafi, crate::config::MadhabPref::Hanafi.label(rtl), self.draft.config.madhab == crate::config::MadhabPref::Hanafi);
+        draw_pair_row(
+            y_calc + 36.0,
+            strings.madhab,
+            ControlId::MadhabShafi,
+            crate::config::MadhabPref::Shafi.label(rtl),
+            self.draft.config.madhab == crate::config::MadhabPref::Shafi,
+            ControlId::MadhabHanafi,
+            crate::config::MadhabPref::Hanafi.label(rtl),
+            self.draft.config.madhab == crate::config::MadhabPref::Hanafi,
+        );
         draw_stepper_row(y_calc + 72.0, strings.high_lat, self.draft.config.high_latitude_rule.label(rtl), ControlId::HighLatPrev, ControlId::HighLatNext);
         draw_stepper_row(y_calc + 108.0, strings.polar, self.draft.config.polar_circle_resolution.label(rtl), ControlId::PolarPrev, ControlId::PolarNext);
         draw_toggle_row(ControlId::RamadanToggle, strings.ramadan_uq, self.draft.config.ramadan_umm_al_qura);
@@ -654,7 +714,13 @@ impl WindowState {
             draw_btn(ControlId::OffsetDec(i), "−", false);
             draw_btn(ControlId::OffsetInc(i), "+", false);
             let val = self.draft.offset_value(i);
-            let val_text = if val > 0 { format!("+{val}m") } else { format!("{val}m") };
+            let val_text = if rtl {
+                if val > 0 { format!("\u{200E}+{val} د") } else { format!("\u{200E}{val} د") }
+            } else if val > 0 {
+                format!("+{val}m")
+            } else {
+                format!("{val}m")
+            };
             if let (Some(rd), Some(ri)) = (plan.find(ControlId::OffsetDec(i)), plan.find(ControlId::OffsetInc(i))) {
                 let min_x = (rd.x + rd.w).min(ri.x + ri.w);
                 let max_x = rd.x.max(ri.x);
@@ -663,6 +729,66 @@ impl WindowState {
                 }
             }
         }
+
+        // Dock Placement & Pill section
+        draw_sec(plan.sec_dock_y, strings.sec_dock_pill);
+        let y_dock = plan.sec_dock_y + 22.0;
+        let slot = self.draft.config.dock_slot;
+        draw_pair_row(
+            y_dock,
+            strings.dock_island,
+            ControlId::DockSlotRight,
+            crate::config::DockSlotPref::Right.label(rtl),
+            slot == crate::config::DockSlotPref::Right,
+            ControlId::DockSlotLeft,
+            crate::config::DockSlotPref::Left.label(rtl),
+            slot == crate::config::DockSlotPref::Left,
+        );
+        draw_pair_row(
+            y_dock + 36.0,
+            strings.dock_position,
+            ControlId::DockPosBefore,
+            crate::config::DockPositionPref::Before.label(slot, rtl),
+            self.draft.config.dock_position == crate::config::DockPositionPref::Before,
+            ControlId::DockPosAfter,
+            crate::config::DockPositionPref::After.label(slot, rtl),
+            self.draft.config.dock_position == crate::config::DockPositionPref::After,
+        );
+        draw_stepper_row(
+            y_dock + 72.0,
+            strings.pill_style,
+            self.draft.config.pill_style.label(rtl),
+            ControlId::PillStylePrev,
+            ControlId::PillStyleNext,
+        );
+        draw_toggle_row(ControlId::PillIconToggle, strings.show_pill_icon, self.draft.config.show_pill_icon);
+        draw_pair_row(
+            y_dock + 144.0,
+            strings.countdown_style,
+            ControlId::CountdownFmtHm,
+            crate::config::CountdownFormatPref::Hm.label(rtl),
+            self.draft.config.countdown_format == crate::config::CountdownFormatPref::Hm,
+            ControlId::CountdownFmtColon,
+            crate::config::CountdownFormatPref::Colon.label(rtl),
+            self.draft.config.countdown_format == crate::config::CountdownFormatPref::Colon,
+        );
+        let secs = self.draft.config.show_seconds_under_secs;
+        let secs_str = if secs == 0 {
+            strings.seconds_off.to_string()
+        } else if rtl {
+            format!("\u{200E}{} د", secs / 60)
+        } else {
+            format!("{}m", secs / 60)
+        };
+        draw_stepper_row(y_dock + 180.0, strings.show_seconds, &secs_str, ControlId::ShowSecsPrev, ControlId::ShowSecsNext);
+
+        // Flyout Panel section
+        draw_sec(plan.sec_flyout_y, strings.sec_flyout);
+        draw_toggle_row(ControlId::ShowSunriseToggle, strings.show_sunrise, self.draft.config.show_sunrise);
+        draw_toggle_row(ControlId::ShowQiblaToggle, strings.show_qibla, self.draft.config.show_qibla);
+        draw_toggle_row(ControlId::ShowPanelCountdownToggle, strings.show_panel_countdown, self.draft.config.show_panel_countdown);
+        draw_toggle_row(ControlId::ShowPanelSubtitleToggle, strings.show_panel_subtitle, self.draft.config.show_panel_subtitle);
+        draw_toggle_row(ControlId::ShowPanelBadgesToggle, strings.show_panel_badges, self.draft.config.show_panel_badges);
 
         // Display & System section
         draw_sec(plan.sec_display_y, strings.sec_display);
@@ -682,7 +808,7 @@ impl WindowState {
         let before_str = if before == 0 {
             strings.notify_off_mins.to_string()
         } else if rtl {
-            format!("{before} د")
+            format!("\u{200E}{before} د")
         } else {
             format!("{before}m")
         };
@@ -694,14 +820,29 @@ impl WindowState {
             ctx.PopAxisAlignedClip();
         }
 
+        // Subtle scrollbar thumb when content overflows viewport
+        if plan.max_scroll > 0.5 {
+            let view_h = plan.scroll_rect.h;
+            let total_h = view_h + plan.max_scroll;
+            let pad_y = 6.0;
+            let track_h = (view_h - 2.0 * pad_y).max(24.0);
+            let thumb_h = (track_h * (view_h / total_h)).clamp(28.0, track_h);
+            let frac = (self.draft.scroll_y / plan.max_scroll).clamp(0.0, 1.0);
+            let thumb_y = plan.scroll_rect.y + pad_y + (track_h - thumb_h) * frac;
+            let thumb_w = 4.0;
+            let thumb_x = if rtl { 5.0 } else { width - 5.0 - thumb_w };
+            gfx.fill_rounded(RectF::new(thumb_x, thumb_y, thumb_w, thumb_h), 2.0, &b_sec);
+        }
+
         // --- Footer ---
         let fy = height - FOOTER_H;
+        let fy_line = snap_hairline(fy, scale);
         unsafe {
             ctx.DrawLine(
-                windows_numerics::Vector2 { X: 0.0, Y: fy },
-                windows_numerics::Vector2 { X: width, Y: fy },
+                windows_numerics::Vector2 { X: 0.0, Y: fy_line },
+                windows_numerics::Vector2 { X: width, Y: fy_line },
                 &b_div,
-                1.0,
+                1.0 / scale,
                 None,
             );
         }
@@ -780,6 +921,7 @@ fn run_settings_window(
     cli_theme: Option<&str>,
     cli_lang: Option<&str>,
 ) -> Option<Config> {
+    init_dpi_awareness();
     let class_name = w!("RustyfilesPrayerSettings");
     let hinstance = unsafe { GetModuleHandleW(None) }.ok()?;
     let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }.ok();
@@ -826,7 +968,7 @@ fn run_settings_window(
     let win_w = (BASE_WIDTH * scale).round() as i32;
     let win_h = (BASE_HEIGHT * scale).round() as i32;
     unsafe {
-        let _ = SetWindowPos(hwnd, None, 0, 0, win_w, win_h, windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER);
+        let _ = SetWindowPos(hwnd, None, 0, 0, win_w, win_h, SWP_NOMOVE | SWP_NOZORDER);
     }
 
     let mut client = RECT::default();
@@ -923,11 +1065,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     suggested.top,
                     suggested.right - suggested.left,
                     suggested.bottom - suggested.top,
-                    windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
-            let cw = (suggested.right - suggested.left).max(1) as u32;
-            let ch = (suggested.bottom - suggested.top).max(1) as u32;
+            let mut client = RECT::default();
+            unsafe {
+                let _ = GetClientRect(hwnd, &mut client);
+            }
+            let cw = (client.right - client.left).max(1) as u32;
+            let ch = (client.bottom - client.top).max(1) as u32;
             if let Some(gfx) = state.gfx.as_mut() {
                 gfx.resize(cw, ch, dpi.max(96.0));
             }

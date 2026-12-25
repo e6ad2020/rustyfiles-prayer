@@ -12,6 +12,7 @@ use rustyfiles_prayer::platform::{
 use rustyfiles_prayer::ui::DefaultSettingsHost;
 
 fn main() {
+    rustyfiles_prayer::ui::init_dpi_awareness();
     let opts = CliOptions::from_env();
 
     if opts.dump_json {

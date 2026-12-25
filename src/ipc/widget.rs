@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{APP_ID, Config};
+use crate::config::{APP_ID, Config, PillStylePref};
 use crate::domain::i18n::{
-    self, UiLang, badge_next, badge_now, countdown_expired, countdown_prefix, footer_settings_label,
-    panel_header, prayer_name, qibla_text, until_prayer,
+    self, UiLang, badge_next, badge_now, countdown_expired, countdown_prefix, countdown_units,
+    footer_settings_label, panel_header, prayer_name, qibla_text, until_prayer,
 };
 use crate::domain::prayer::{PrayerId, ScheduleSnapshot};
 
@@ -22,7 +22,9 @@ pub struct WidgetFileV1 {
     pub updated_at_unix: i64,
     pub ttl_secs: u64,
     pub title: String,
+    pub dir: String,
     pub slot: String,
+    pub position: String,
     pub order: i32,
     pub pill: PillDto,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -37,6 +39,14 @@ pub struct CountdownDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expired_text: Option<String>,
     pub show_seconds_under_secs: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_h: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_m: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_s: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -106,31 +116,52 @@ pub fn build_widget_payload(
     let city = cfg.location.display_city(lang.is_ar());
     let method_name = cfg.method.short_name(lang.is_ar());
     let qibla = qibla_text(snapshot.qibla_deg, lang);
+    let (unit_h, unit_m, unit_s) = countdown_units(lang);
 
-    let (pill_icon, primary_text, countdown, tooltip, countdown_label, countdown_target_unix) =
+    let subtitle_full = if cfg.show_qibla {
+        format!("{city} · {method_name} · {qibla}")
+    } else {
+        format!("{city} · {method_name}")
+    };
+
+    let (pill_icon, primary_text, countdown, min_width_units, tooltip, countdown_label, countdown_target_unix) =
         if let Some(next) = &snapshot.next {
             let next_name = prayer_name(next.id, lang);
-            let primary = format!("{next_name} {}", next.local_time);
+            let full_primary = format!("{next_name} {}", next.local_time);
             let cd = CountdownDto {
                 target_unix: next.timestamp.as_second(),
                 prefix: Some(countdown_prefix(lang).to_string()),
                 expired_text: Some(countdown_expired(lang).to_string()),
-                show_seconds_under_secs: SHOW_SECONDS_UNDER_SECS,
+                show_seconds_under_secs: cfg.show_seconds_under_secs,
+                format: Some(cfg.countdown_format.as_wire_str().to_string()),
+                unit_h: Some(unit_h.to_string()),
+                unit_m: Some(unit_m.to_string()),
+                unit_s: Some(unit_s.to_string()),
             };
-            let tip = format!("{city} · {primary} · {qibla}");
+            let (primary, pill_cd, min_w) = match cfg.pill_style {
+                PillStylePref::Full => (full_primary.clone(), Some(cd), MIN_WIDTH_UNITS),
+                PillStylePref::NameAndTime => (full_primary.clone(), None, 84.0),
+                PillStylePref::NameAndCountdown => (next_name.to_string(), Some(cd), 84.0),
+                PillStylePref::CountdownOnly => (String::new(), Some(cd), 72.0),
+            };
+            let tip = if cfg.show_qibla {
+                format!("{city} · {full_primary} · {qibla}")
+            } else {
+                format!("{city} · {full_primary}")
+            };
             let label = until_prayer(next.id, snapshot.next_is_tomorrow, lang);
             (
                 icon_for_prayer(next.id),
                 primary,
-                Some(cd),
+                pill_cd,
+                min_w,
                 Some(tip),
-                Some(label),
-                Some(next.timestamp.as_second()),
+                cfg.show_panel_countdown.then_some(label),
+                cfg.show_panel_countdown.then_some(next.timestamp.as_second()),
             )
         } else {
             let primary = header.clone();
-            let tip = format!("{city} · {method_name} · {qibla}");
-            ("moon", primary, None, Some(tip), None, None)
+            ("moon", primary, None, MIN_WIDTH_UNITS, Some(subtitle_full.clone()), None, None)
         };
 
     let next_today_id = (!snapshot.next_is_tomorrow).then(|| snapshot.next.as_ref().map(|n| n.id)).flatten();
@@ -142,9 +173,9 @@ pub fn build_widget_payload(
         let is_next = next_today_id == Some(entry.id);
         let is_current = snapshot.current == Some(entry.id) && entry.timestamp.as_second() <= now_unix;
         let (state, badge) = if is_next {
-            ("next", Some(badge_next(lang).to_string()))
+            ("next", cfg.show_panel_badges.then(|| badge_next(lang).to_string()))
         } else if is_current && entry.id.is_fard() {
-            ("current", Some(badge_now(lang).to_string()))
+            ("current", cfg.show_panel_badges.then(|| badge_now(lang).to_string()))
         } else if entry.timestamp.as_second() < now_unix {
             ("passed", None)
         } else if !entry.id.is_fard() {
@@ -168,20 +199,22 @@ pub fn build_widget_payload(
         updated_at_unix: now_unix,
         ttl_secs: DEFAULT_TTL_SECS,
         title: header.clone(),
-        slot: "right".to_string(),
+        dir: if lang.is_ar() { "rtl" } else { "ltr" }.to_string(),
+        slot: cfg.dock_slot.as_wire_str().to_string(),
+        position: cfg.dock_position.as_wire_str().to_string(),
         order: DEFAULT_ORDER,
         pill: PillDto {
-            icon: Some(pill_icon.to_string()),
+            icon: cfg.show_pill_icon.then(|| pill_icon.to_string()),
             icon_tint: "default".to_string(),
             primary_text,
             secondary_text: None,
             countdown,
-            min_width_units: Some(MIN_WIDTH_UNITS),
+            min_width_units: Some(min_width_units),
             tooltip,
         },
         panel: Some(PanelDto {
             header,
-            subtitle: Some(format!("{city} · {method_name} · {qibla}")),
+            subtitle: cfg.show_panel_subtitle.then_some(subtitle_full),
             countdown_label,
             countdown_target_unix,
             rows,

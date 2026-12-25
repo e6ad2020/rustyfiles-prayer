@@ -1,6 +1,9 @@
 //! Cross-platform Settings window draft state, hit-testing, and RTL/LTR layout engine.
 
-use crate::config::{CalcMethod, Config, HighLatPref, MadhabPref, MAX_OFFSET_MINUTES, PolarPref};
+use crate::config::{
+    CalcMethod, Config, CountdownFormatPref, DockPositionPref, DockSlotPref, HighLatPref,
+    MadhabPref, MAX_OFFSET_MINUTES, PillStylePref, PolarPref,
+};
 use crate::domain::cities::{City, search_cities};
 use crate::domain::i18n::{UiLang, resolve_lang, ui_strings};
 use crate::platform::geolocation::GeoResult;
@@ -10,6 +13,7 @@ pub const FOOTER_H: f32 = 56.0;
 pub const PAD: f32 = 16.0;
 pub const MAX_CITY_RESULTS: usize = 4;
 const NOTIFY_BEFORE_STEPS: &[u8] = &[0, 5, 10, 15, 20, 30, 45, 60];
+const SHOW_SECONDS_STEPS: &[u32] = &[0, 60, 300, 600];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextField {
@@ -36,6 +40,22 @@ pub enum ControlId {
     RamadanToggle,
     OffsetDec(usize),
     OffsetInc(usize),
+    DockSlotRight,
+    DockSlotLeft,
+    DockPosBefore,
+    DockPosAfter,
+    PillStylePrev,
+    PillStyleNext,
+    PillIconToggle,
+    CountdownFmtHm,
+    CountdownFmtColon,
+    ShowSecsPrev,
+    ShowSecsNext,
+    ShowSunriseToggle,
+    ShowQiblaToggle,
+    ShowPanelCountdownToggle,
+    ShowPanelSubtitleToggle,
+    ShowPanelBadgesToggle,
     Format24hToggle,
     LangCycle,
     NotifyToggle,
@@ -242,6 +262,22 @@ impl SettingsDraft {
             ControlId::RamadanToggle => self.config.ramadan_umm_al_qura = !self.config.ramadan_umm_al_qura,
             ControlId::OffsetDec(i) => self.adjust_offset(i, -1),
             ControlId::OffsetInc(i) => self.adjust_offset(i, 1),
+            ControlId::DockSlotRight => self.config.dock_slot = DockSlotPref::Right,
+            ControlId::DockSlotLeft => self.config.dock_slot = DockSlotPref::Left,
+            ControlId::DockPosBefore => self.config.dock_position = DockPositionPref::Before,
+            ControlId::DockPosAfter => self.config.dock_position = DockPositionPref::After,
+            ControlId::PillStylePrev => step_enum(&mut self.config.pill_style, PillStylePref::ALL, false),
+            ControlId::PillStyleNext => step_enum(&mut self.config.pill_style, PillStylePref::ALL, true),
+            ControlId::PillIconToggle => self.config.show_pill_icon = !self.config.show_pill_icon,
+            ControlId::CountdownFmtHm => self.config.countdown_format = CountdownFormatPref::Hm,
+            ControlId::CountdownFmtColon => self.config.countdown_format = CountdownFormatPref::Colon,
+            ControlId::ShowSecsPrev => self.step_show_seconds(false),
+            ControlId::ShowSecsNext => self.step_show_seconds(true),
+            ControlId::ShowSunriseToggle => self.config.show_sunrise = !self.config.show_sunrise,
+            ControlId::ShowQiblaToggle => self.config.show_qibla = !self.config.show_qibla,
+            ControlId::ShowPanelCountdownToggle => self.config.show_panel_countdown = !self.config.show_panel_countdown,
+            ControlId::ShowPanelSubtitleToggle => self.config.show_panel_subtitle = !self.config.show_panel_subtitle,
+            ControlId::ShowPanelBadgesToggle => self.config.show_panel_badges = !self.config.show_panel_badges,
             ControlId::Format24hToggle => self.config.time_format_24h = !self.config.time_format_24h,
             ControlId::LangCycle => {
                 self.config.language_override = match self.config.language_override.as_deref() {
@@ -319,6 +355,20 @@ impl SettingsDraft {
         };
         self.config.notify_before_mins = NOTIFY_BEFORE_STEPS[next_idx];
     }
+
+    fn step_show_seconds(&mut self, forward: bool) {
+        let cur = self.config.show_seconds_under_secs;
+        let idx = SHOW_SECONDS_STEPS
+            .iter()
+            .position(|&v| v >= cur)
+            .unwrap_or(SHOW_SECONDS_STEPS.len() - 1);
+        let next_idx = if forward {
+            (idx + 1).min(SHOW_SECONDS_STEPS.len() - 1)
+        } else {
+            idx.saturating_sub(1)
+        };
+        self.config.show_seconds_under_secs = SHOW_SECONDS_STEPS[next_idx];
+    }
 }
 
 fn is_coord_char(ch: char) -> bool {
@@ -352,6 +402,8 @@ pub struct LayoutPlan {
     pub sec_location_y: f32,
     pub sec_calc_y: f32,
     pub sec_offsets_y: f32,
+    pub sec_dock_y: f32,
+    pub sec_flyout_y: f32,
     pub sec_display_y: f32,
     pub status_y: Option<f32>,
     pub content_x: f32,
@@ -385,7 +437,7 @@ pub fn build_layout(width: f32, height: f32, rtl: bool, draft: &SettingsDraft) -
     let content_x = PAD;
     let content_w = (width - 2.0 * PAD).max(240.0);
     let scroll_rect = RectF::new(0.0, HEADER_H, width, (height - HEADER_H - FOOTER_H).max(80.0));
-    let mut items = Vec::with_capacity(40);
+    let mut items = Vec::with_capacity(64);
     let mut push = |id: ControlId, rect: RectF, in_scroll: bool| {
         items.push(HitItem {
             id,
@@ -430,6 +482,7 @@ pub fn build_layout(width: f32, height: f32, rtl: bool, draft: &SettingsDraft) -
     let ctrl_w = (content_w * 0.52).clamp(160.0, 260.0);
     let ctrl_x = content_x + content_w - ctrl_w;
     let btn_sq = 28.0;
+    let seg_w = (ctrl_w - 6.0) / 2.0;
 
     // Method stepper
     push(ControlId::MethodPrev, RectF::new(ctrl_x, y, btn_sq, 30.0), true);
@@ -437,7 +490,6 @@ pub fn build_layout(width: f32, height: f32, rtl: bool, draft: &SettingsDraft) -
     y += 36.0;
 
     // Madhab segmented buttons
-    let seg_w = (ctrl_w - 6.0) / 2.0;
     push(ControlId::MadhabShafi, RectF::new(ctrl_x, y, seg_w, 30.0), true);
     push(ControlId::MadhabHanafi, RectF::new(ctrl_x + seg_w + 6.0, y, seg_w, 30.0), true);
     y += 36.0;
@@ -471,6 +523,41 @@ pub fn build_layout(width: f32, height: f32, rtl: bool, draft: &SettingsDraft) -
     }
     y += 3.0 * 34.0 + 12.0;
 
+    // --- Dock Placement & Pill ---
+    let sec_dock_y = y;
+    y += 22.0;
+    push(ControlId::DockSlotRight, RectF::new(ctrl_x, y, seg_w, 30.0), true);
+    push(ControlId::DockSlotLeft, RectF::new(ctrl_x + seg_w + 6.0, y, seg_w, 30.0), true);
+    y += 36.0;
+    push(ControlId::DockPosBefore, RectF::new(ctrl_x, y, seg_w, 30.0), true);
+    push(ControlId::DockPosAfter, RectF::new(ctrl_x + seg_w + 6.0, y, seg_w, 30.0), true);
+    y += 36.0;
+    push(ControlId::PillStylePrev, RectF::new(ctrl_x, y, btn_sq, 30.0), true);
+    push(ControlId::PillStyleNext, RectF::new(ctrl_x + ctrl_w - btn_sq, y, btn_sq, 30.0), true);
+    y += 36.0;
+    push(ControlId::PillIconToggle, RectF::new(ctrl_x, y, ctrl_w, 30.0), true);
+    y += 36.0;
+    push(ControlId::CountdownFmtHm, RectF::new(ctrl_x, y, seg_w, 30.0), true);
+    push(ControlId::CountdownFmtColon, RectF::new(ctrl_x + seg_w + 6.0, y, seg_w, 30.0), true);
+    y += 36.0;
+    push(ControlId::ShowSecsPrev, RectF::new(ctrl_x, y, btn_sq, 30.0), true);
+    push(ControlId::ShowSecsNext, RectF::new(ctrl_x + ctrl_w - btn_sq, y, btn_sq, 30.0), true);
+    y += 42.0;
+
+    // --- Flyout Panel ---
+    let sec_flyout_y = y;
+    y += 22.0;
+    push(ControlId::ShowSunriseToggle, RectF::new(ctrl_x, y, ctrl_w, 30.0), true);
+    y += 36.0;
+    push(ControlId::ShowQiblaToggle, RectF::new(ctrl_x, y, ctrl_w, 30.0), true);
+    y += 36.0;
+    push(ControlId::ShowPanelCountdownToggle, RectF::new(ctrl_x, y, ctrl_w, 30.0), true);
+    y += 36.0;
+    push(ControlId::ShowPanelSubtitleToggle, RectF::new(ctrl_x, y, ctrl_w, 30.0), true);
+    y += 36.0;
+    push(ControlId::ShowPanelBadgesToggle, RectF::new(ctrl_x, y, ctrl_w, 30.0), true);
+    y += 42.0;
+
     // --- Display & System ---
     let sec_display_y = y;
     y += 22.0;
@@ -503,6 +590,8 @@ pub fn build_layout(width: f32, height: f32, rtl: bool, draft: &SettingsDraft) -
         sec_location_y,
         sec_calc_y,
         sec_offsets_y,
+        sec_dock_y,
+        sec_flyout_y,
         sec_display_y,
         status_y,
         content_x,

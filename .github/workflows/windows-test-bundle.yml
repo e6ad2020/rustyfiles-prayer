@@ -63,7 +63,7 @@ jobs:
           path: bundle
           if-no-files-found: error
 
-  test:
+  test-prayer:
     if: ${{ inputs.run_tests }}
     runs-on: windows-latest
     steps:
@@ -83,19 +83,49 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
+          components: clippy
 
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
-          shared-key: test-x64
+          shared-key: test-prayer-x64
           workspaces: |
-            rustyfiles -> target
             rustyfiles-prayer -> target
 
-      - name: Test rustyfiles workspace
-        working-directory: rustyfiles
-        run: cargo test --workspace
+      - name: Clippy rustyfiles-prayer
+        working-directory: rustyfiles-prayer
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Test rustyfiles-prayer
         working-directory: rustyfiles-prayer
+        env:
+          RUSTFLAGS: "-D warnings"
         run: cargo test
+
+  test-rustyfiles:
+    if: ${{ inputs.run_tests }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout rustyfiles fork (dock-widget-ipc)
+        uses: actions/checkout@v4
+        with:
+          repository: e6ad2020/rustyfiles
+          ref: dock-widget-ipc
+          path: rustyfiles
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test-rf-x64
+          workspaces: |
+            rustyfiles -> target
+
+      - name: Test rustyfiles workspace
+        working-directory: rustyfiles
+        # Skip unrelated upstream test that assumes host OS locale is non-English.
+        run: cargo test --workspace -- --skip the_path_in_english_is_the_same_from_every_language

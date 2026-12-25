@@ -257,8 +257,126 @@ impl LocationConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockSlotPref {
+    #[default]
+    Right,
+    Left,
+}
+
+impl DockSlotPref {
+    pub fn as_wire_str(self) -> &'static str {
+        match self {
+            DockSlotPref::Right => "right",
+            DockSlotPref::Left => "left",
+        }
+    }
+
+    pub fn label(self, ar: bool) -> &'static str {
+        match (self, ar) {
+            (DockSlotPref::Right, false) => "Right Island",
+            (DockSlotPref::Left, false) => "Left Island",
+            (DockSlotPref::Right, true) => "الجزيرة اليمنى",
+            (DockSlotPref::Left, true) => "الجزيرة اليسرى",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockPositionPref {
+    #[default]
+    Before,
+    After,
+}
+
+impl DockPositionPref {
+    pub fn as_wire_str(self) -> &'static str {
+        match self {
+            DockPositionPref::Before => "before",
+            DockPositionPref::After => "after",
+        }
+    }
+
+    pub fn label(self, slot: DockSlotPref, ar: bool) -> &'static str {
+        match (slot, self, ar) {
+            (DockSlotPref::Right, DockPositionPref::Before, false) => "Before Clock",
+            (DockSlotPref::Right, DockPositionPref::After, false) => "After Clock",
+            (DockSlotPref::Left, DockPositionPref::Before, false) => "Before Weather",
+            (DockSlotPref::Left, DockPositionPref::After, false) => "After Weather",
+            (DockSlotPref::Right, DockPositionPref::Before, true) => "قبل الساعة",
+            (DockSlotPref::Right, DockPositionPref::After, true) => "بعد الساعة",
+            (DockSlotPref::Left, DockPositionPref::Before, true) => "قبل الطقس",
+            (DockSlotPref::Left, DockPositionPref::After, true) => "بعد الطقس",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PillStylePref {
+    #[default]
+    Full,
+    NameAndTime,
+    NameAndCountdown,
+    CountdownOnly,
+}
+
+impl PillStylePref {
+    pub const ALL: &'static [PillStylePref] = &[
+        PillStylePref::Full,
+        PillStylePref::NameAndTime,
+        PillStylePref::NameAndCountdown,
+        PillStylePref::CountdownOnly,
+    ];
+
+    pub fn label(self, ar: bool) -> &'static str {
+        match (self, ar) {
+            (PillStylePref::Full, false) => "Name + Time + Timer",
+            (PillStylePref::NameAndTime, false) => "Name + Time",
+            (PillStylePref::NameAndCountdown, false) => "Name + Timer",
+            (PillStylePref::CountdownOnly, false) => "Timer Only",
+            (PillStylePref::Full, true) => "الاسم + الوقت + العدّاد",
+            (PillStylePref::NameAndTime, true) => "الاسم + الوقت",
+            (PillStylePref::NameAndCountdown, true) => "الاسم + العدّاد",
+            (PillStylePref::CountdownOnly, true) => "العدّاد فقط",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CountdownFormatPref {
+    #[default]
+    Hm,
+    Colon,
+}
+
+impl CountdownFormatPref {
+    pub fn as_wire_str(self) -> &'static str {
+        match self {
+            CountdownFormatPref::Hm => "hm",
+            CountdownFormatPref::Colon => "colon",
+        }
+    }
+
+    pub fn label(self, ar: bool) -> &'static str {
+        match (self, ar) {
+            (CountdownFormatPref::Hm, false) => "5h 24m",
+            (CountdownFormatPref::Colon, false) => "05:24",
+            (CountdownFormatPref::Hm, true) => "5س 24د",
+            (CountdownFormatPref::Colon, true) => "05:24",
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
+}
+
+fn default_show_seconds() -> u32 {
+    60
 }
 
 fn default_custom_fajr_angle() -> f64 {
@@ -285,8 +403,28 @@ pub struct Config {
     pub offsets: PrayerOffsets,
     #[serde(default = "default_true")]
     pub time_format_24h: bool,
+    #[serde(default)]
+    pub dock_slot: DockSlotPref,
+    #[serde(default)]
+    pub dock_position: DockPositionPref,
+    #[serde(default = "default_true")]
+    pub show_pill_icon: bool,
+    #[serde(default)]
+    pub pill_style: PillStylePref,
+    #[serde(default)]
+    pub countdown_format: CountdownFormatPref,
+    #[serde(default = "default_show_seconds")]
+    pub show_seconds_under_secs: u32,
     #[serde(default = "default_true")]
     pub show_sunrise: bool,
+    #[serde(default = "default_true")]
+    pub show_qibla: bool,
+    #[serde(default = "default_true")]
+    pub show_panel_countdown: bool,
+    #[serde(default = "default_true")]
+    pub show_panel_subtitle: bool,
+    #[serde(default = "default_true")]
+    pub show_panel_badges: bool,
     #[serde(default = "default_true")]
     pub skip_sunrise_countdown: bool,
     pub notifications_enabled: bool,
@@ -308,7 +446,17 @@ impl Default for Config {
             ramadan_umm_al_qura: false,
             offsets: PrayerOffsets::default(),
             time_format_24h: true,
+            dock_slot: DockSlotPref::default(),
+            dock_position: DockPositionPref::default(),
+            show_pill_icon: true,
+            pill_style: PillStylePref::default(),
+            countdown_format: CountdownFormatPref::default(),
+            show_seconds_under_secs: default_show_seconds(),
             show_sunrise: true,
+            show_qibla: true,
+            show_panel_countdown: true,
+            show_panel_subtitle: true,
+            show_panel_badges: true,
             skip_sunrise_countdown: true,
             notifications_enabled: false,
             notify_before_mins: 0,
