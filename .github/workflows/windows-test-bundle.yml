@@ -1,0 +1,73 @@
+name: Windows Test Bundle
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: "Run cargo test in rustyfiles and rustyfiles-prayer before packaging"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  build-and-bundle:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout rustyfiles fork (dock-widget-ipc)
+        uses: actions/checkout@v4
+        with:
+          repository: e6ad2020/rustyfiles
+          ref: dock-widget-ipc
+          path: rustyfiles
+
+      - name: Checkout rustyfiles-prayer
+        uses: actions/checkout@v4
+        with:
+          path: rustyfiles-prayer
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            rustyfiles -> target
+            rustyfiles-prayer -> target
+
+      - name: Test rustyfiles workspace
+        if: ${{ inputs.run_tests }}
+        working-directory: rustyfiles
+        run: cargo test --workspace
+
+      - name: Test rustyfiles-prayer
+        if: ${{ inputs.run_tests }}
+        working-directory: rustyfiles-prayer
+        run: cargo test
+
+      - name: Build rustyfiles (fast profile)
+        working-directory: rustyfiles
+        run: cargo build --profile fast -p rf-app --bin rustyfiles
+
+      - name: Build rustyfiles-prayer (release)
+        working-directory: rustyfiles-prayer
+        run: cargo build --release
+
+      - name: Stage test bundle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path bundle -Force | Out-Null
+          Copy-Item rustyfiles/target/fast/rustyfiles.exe bundle/rustyfiles.exe
+          Copy-Item rustyfiles/LICENSE bundle/LICENSE-rustyfiles
+          Copy-Item rustyfiles-prayer/target/release/rustyfiles-prayer.exe bundle/rustyfiles-prayer.exe
+          Copy-Item rustyfiles-prayer/LICENSE bundle/LICENSE-rustyfiles-prayer
+          Copy-Item rustyfiles-prayer/scripts/run-prebuilt-test.ps1 bundle/run-prebuilt-test.ps1
+
+      - name: Upload Windows x64 test bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustyfiles-prayer-windows-x64-test-bundle
+          path: bundle
+          if-no-files-found: error
