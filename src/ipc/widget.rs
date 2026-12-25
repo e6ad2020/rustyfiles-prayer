@@ -63,6 +63,7 @@ pub struct PillDto {
     pub min_width_units: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<String>,
+    pub text_size: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +93,7 @@ pub struct PanelDto {
     pub rows: Vec<PanelRowDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub footer_action: Option<FooterActionDto>,
+    pub text_size: String,
 }
 
 /// Maps each prayer to an allowlisted `rf-core::dock_widget::WidgetIcon` name.
@@ -117,6 +119,8 @@ pub fn build_widget_payload(
     let method_name = cfg.method.short_name(lang.is_ar());
     let qibla = qibla_text(snapshot.qibla_deg, lang);
     let (unit_h, unit_m, unit_s) = countdown_units(lang);
+    let text_size = cfg.font_size.as_wire_str().to_string();
+    let width_scale = cfg.font_size.width_scale();
 
     let subtitle_full = if cfg.show_qibla {
         format!("{city} · {method_name} · {qibla}")
@@ -154,14 +158,14 @@ pub fn build_widget_payload(
                 icon_for_prayer(next.id),
                 primary,
                 pill_cd,
-                min_w,
+                (min_w * width_scale).round(),
                 Some(tip),
                 cfg.show_panel_countdown.then_some(label),
                 cfg.show_panel_countdown.then_some(next.timestamp.as_second()),
             )
         } else {
             let primary = header.clone();
-            ("moon", primary, None, MIN_WIDTH_UNITS, Some(subtitle_full.clone()), None, None)
+            ("moon", primary, None, (MIN_WIDTH_UNITS * width_scale).round(), Some(subtitle_full.clone()), None, None)
         };
 
     let next_today_id = (!snapshot.next_is_tomorrow).then(|| snapshot.next.as_ref().map(|n| n.id)).flatten();
@@ -211,6 +215,7 @@ pub fn build_widget_payload(
             countdown,
             min_width_units: Some(min_width_units),
             tooltip,
+            text_size: text_size.clone(),
         },
         panel: Some(PanelDto {
             header,
@@ -222,6 +227,7 @@ pub fn build_widget_payload(
                 label: footer_settings_label(lang).to_string(),
                 action: "open_settings".to_string(),
             }),
+            text_size,
         }),
     }
 }

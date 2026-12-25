@@ -744,15 +744,12 @@ impl WindowState {
             crate::config::DockSlotPref::Left.label(rtl),
             slot == crate::config::DockSlotPref::Left,
         );
-        draw_pair_row(
+        draw_stepper_row(
             y_dock + 36.0,
             strings.dock_position,
-            ControlId::DockPosBefore,
-            crate::config::DockPositionPref::Before.label(slot, rtl),
-            self.draft.config.dock_position == crate::config::DockPositionPref::Before,
-            ControlId::DockPosAfter,
-            crate::config::DockPositionPref::After.label(slot, rtl),
-            self.draft.config.dock_position == crate::config::DockPositionPref::After,
+            self.draft.config.dock_position.label(slot, rtl),
+            ControlId::DockPosPrev,
+            ControlId::DockPosNext,
         );
         draw_stepper_row(
             y_dock + 72.0,
@@ -761,9 +758,16 @@ impl WindowState {
             ControlId::PillStylePrev,
             ControlId::PillStyleNext,
         );
+        draw_stepper_row(
+            y_dock + 108.0,
+            strings.font_size,
+            self.draft.config.font_size.label(rtl),
+            ControlId::FontSizePrev,
+            ControlId::FontSizeNext,
+        );
         draw_toggle_row(ControlId::PillIconToggle, strings.show_pill_icon, self.draft.config.show_pill_icon);
         draw_pair_row(
-            y_dock + 144.0,
+            y_dock + 180.0,
             strings.countdown_style,
             ControlId::CountdownFmtHm,
             crate::config::CountdownFormatPref::Hm.label(rtl),
@@ -780,7 +784,7 @@ impl WindowState {
         } else {
             format!("{}m", secs / 60)
         };
-        draw_stepper_row(y_dock + 180.0, strings.show_seconds, &secs_str, ControlId::ShowSecsPrev, ControlId::ShowSecsNext);
+        draw_stepper_row(y_dock + 216.0, strings.show_seconds, &secs_str, ControlId::ShowSecsPrev, ControlId::ShowSecsNext);
 
         // Flyout Panel section
         draw_sec(plan.sec_flyout_y, strings.sec_flyout);

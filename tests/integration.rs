@@ -530,7 +530,7 @@ fn settings_draft_arabic_input_city_pick_validation_and_rtl_layout() {
 
 #[test]
 fn dock_placement_and_display_controls_round_trip_and_drive_payload() {
-    use rustyfiles_prayer::config::{CountdownFormatPref, DockPositionPref, DockSlotPref, PillStylePref};
+    use rustyfiles_prayer::config::{CountdownFormatPref, DockPositionPref, DockSlotPref, FontSizePref, PillStylePref};
     use rustyfiles_prayer::domain::i18n::{qibla_text, ui_strings};
     use rustyfiles_prayer::ui::model::{ControlId, SettingsDraft, build_layout};
 
@@ -545,6 +545,7 @@ time_format_24h = false
     .expect("legacy TOML parses");
     assert_eq!(legacy.dock_slot, DockSlotPref::Right);
     assert_eq!(legacy.dock_position, DockPositionPref::Before);
+    assert_eq!(legacy.font_size, FontSizePref::Normal);
     assert!(legacy.show_pill_icon);
     assert_eq!(legacy.pill_style, PillStylePref::Full);
     assert_eq!(legacy.countdown_format, CountdownFormatPref::Hm);
@@ -569,8 +570,18 @@ time_format_24h = false
         "Africa/Cairo",
         CalcMethod::Egyptian,
     ));
+    draft.handle_click(ControlId::DockPosPrev, UiLang::Ar);
+    assert_eq!(draft.config.dock_position, DockPositionPref::Start);
+    assert_eq!(draft.config.dock_position.as_wire_str(), "start");
+    draft.handle_click(ControlId::DockPosNext, UiLang::Ar);
+    assert_eq!(draft.config.dock_position, DockPositionPref::Before);
+    draft.handle_click(ControlId::DockPosNext, UiLang::Ar);
+    assert_eq!(draft.config.dock_position, DockPositionPref::After);
     draft.handle_click(ControlId::DockSlotLeft, UiLang::Ar);
-    draft.handle_click(ControlId::DockPosAfter, UiLang::Ar);
+    draft.handle_click(ControlId::FontSizeNext, UiLang::Ar);
+    assert_eq!(draft.config.font_size, FontSizePref::Large);
+    draft.handle_click(ControlId::FontSizeNext, UiLang::Ar);
+    assert_eq!(draft.config.font_size, FontSizePref::Xlarge);
     draft.handle_click(ControlId::PillIconToggle, UiLang::Ar);
     draft.handle_click(ControlId::CountdownFmtColon, UiLang::Ar);
     draft.handle_click(ControlId::ShowSecsNext, UiLang::Ar);
@@ -590,8 +601,11 @@ time_format_24h = false
         assert!(plan.max_scroll > 0.0, "scrollbar should be active when content overflows");
         for id in [
             ControlId::DockSlotLeft,
-            ControlId::DockPosAfter,
+            ControlId::DockPosPrev,
+            ControlId::DockPosNext,
             ControlId::PillStyleNext,
+            ControlId::FontSizePrev,
+            ControlId::FontSizeNext,
             ControlId::PillIconToggle,
             ControlId::CountdownFmtColon,
             ControlId::ShowSecsNext,
@@ -619,6 +633,7 @@ time_format_24h = false
     assert_eq!(p_custom.slot, "left");
     assert_eq!(p_custom.position, "after");
     assert_eq!(p_custom.pill.icon, None);
+    assert_eq!(p_custom.pill.text_size, "xlarge");
     let cd = p_custom.pill.countdown.as_ref().unwrap();
     assert_eq!(cd.format.as_deref(), Some("colon"));
     assert_eq!(cd.unit_h.as_deref(), Some("س"));
@@ -626,12 +641,23 @@ time_format_24h = false
     assert_eq!(cd.unit_s.as_deref(), Some("ث"));
     assert_eq!(cd.show_seconds_under_secs, 300);
     let panel = p_custom.panel.as_ref().unwrap();
+    assert_eq!(panel.text_size, "xlarge");
     assert_eq!(panel.subtitle, None);
     assert_eq!(panel.countdown_label, None);
     assert_eq!(panel.countdown_target_unix, None);
     assert_eq!(panel.rows.len(), 5, "sunrise hidden");
     assert!(panel.rows.iter().all(|r| r.badge.is_none()), "badges hidden");
     assert!(!p_custom.pill.tooltip.as_deref().unwrap_or("").contains("القبلة"), "qibla hidden");
+
+    let cfg_start_normal = Config { dock_position: DockPositionPref::Start, font_size: FontSizePref::Normal, ..Config::default() };
+    let cfg_start_large = Config { dock_position: DockPositionPref::Start, font_size: FontSizePref::Large, ..Config::default() };
+    let cfg_start_xlarge = Config { dock_position: DockPositionPref::Start, font_size: FontSizePref::Xlarge, ..Config::default() };
+    let p_n = build_widget_payload(&snap, &cfg_start_normal, UiLang::En, 42, 1000, now.as_second());
+    let p_l = build_widget_payload(&snap, &cfg_start_large, UiLang::En, 42, 1000, now.as_second());
+    let p_x = build_widget_payload(&snap, &cfg_start_xlarge, UiLang::En, 42, 1000, now.as_second());
+    assert_eq!(p_n.position, "start");
+    assert!(p_n.pill.min_width_units.unwrap() < p_l.pill.min_width_units.unwrap());
+    assert!(p_l.pill.min_width_units.unwrap() < p_x.pill.min_width_units.unwrap());
 
     let cfg_time = Config { pill_style: PillStylePref::NameAndTime, ..Config::default() };
     let p_time = build_widget_payload(&snap, &cfg_time, UiLang::En, 42, 1000, now.as_second());

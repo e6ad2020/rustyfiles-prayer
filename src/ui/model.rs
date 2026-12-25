@@ -1,8 +1,8 @@
 //! Cross-platform Settings window draft state, hit-testing, and RTL/LTR layout engine.
 
 use crate::config::{
-    CalcMethod, Config, CountdownFormatPref, DockPositionPref, DockSlotPref, HighLatPref,
-    MadhabPref, MAX_OFFSET_MINUTES, PillStylePref, PolarPref,
+    CalcMethod, Config, CountdownFormatPref, DockPositionPref, DockSlotPref, FontSizePref,
+    HighLatPref, MadhabPref, MAX_OFFSET_MINUTES, PillStylePref, PolarPref,
 };
 use crate::domain::cities::{City, search_cities};
 use crate::domain::i18n::{UiLang, resolve_lang, ui_strings};
@@ -42,10 +42,12 @@ pub enum ControlId {
     OffsetInc(usize),
     DockSlotRight,
     DockSlotLeft,
-    DockPosBefore,
-    DockPosAfter,
+    DockPosPrev,
+    DockPosNext,
     PillStylePrev,
     PillStyleNext,
+    FontSizePrev,
+    FontSizeNext,
     PillIconToggle,
     CountdownFmtHm,
     CountdownFmtColon,
@@ -264,10 +266,12 @@ impl SettingsDraft {
             ControlId::OffsetInc(i) => self.adjust_offset(i, 1),
             ControlId::DockSlotRight => self.config.dock_slot = DockSlotPref::Right,
             ControlId::DockSlotLeft => self.config.dock_slot = DockSlotPref::Left,
-            ControlId::DockPosBefore => self.config.dock_position = DockPositionPref::Before,
-            ControlId::DockPosAfter => self.config.dock_position = DockPositionPref::After,
+            ControlId::DockPosPrev => step_enum(&mut self.config.dock_position, DockPositionPref::ALL, false),
+            ControlId::DockPosNext => step_enum(&mut self.config.dock_position, DockPositionPref::ALL, true),
             ControlId::PillStylePrev => step_enum(&mut self.config.pill_style, PillStylePref::ALL, false),
             ControlId::PillStyleNext => step_enum(&mut self.config.pill_style, PillStylePref::ALL, true),
+            ControlId::FontSizePrev => step_enum(&mut self.config.font_size, FontSizePref::ALL, false),
+            ControlId::FontSizeNext => step_enum(&mut self.config.font_size, FontSizePref::ALL, true),
             ControlId::PillIconToggle => self.config.show_pill_icon = !self.config.show_pill_icon,
             ControlId::CountdownFmtHm => self.config.countdown_format = CountdownFormatPref::Hm,
             ControlId::CountdownFmtColon => self.config.countdown_format = CountdownFormatPref::Colon,
@@ -529,11 +533,14 @@ pub fn build_layout(width: f32, height: f32, rtl: bool, draft: &SettingsDraft) -
     push(ControlId::DockSlotRight, RectF::new(ctrl_x, y, seg_w, 30.0), true);
     push(ControlId::DockSlotLeft, RectF::new(ctrl_x + seg_w + 6.0, y, seg_w, 30.0), true);
     y += 36.0;
-    push(ControlId::DockPosBefore, RectF::new(ctrl_x, y, seg_w, 30.0), true);
-    push(ControlId::DockPosAfter, RectF::new(ctrl_x + seg_w + 6.0, y, seg_w, 30.0), true);
+    push(ControlId::DockPosPrev, RectF::new(ctrl_x, y, btn_sq, 30.0), true);
+    push(ControlId::DockPosNext, RectF::new(ctrl_x + ctrl_w - btn_sq, y, btn_sq, 30.0), true);
     y += 36.0;
     push(ControlId::PillStylePrev, RectF::new(ctrl_x, y, btn_sq, 30.0), true);
     push(ControlId::PillStyleNext, RectF::new(ctrl_x + ctrl_w - btn_sq, y, btn_sq, 30.0), true);
+    y += 36.0;
+    push(ControlId::FontSizePrev, RectF::new(ctrl_x, y, btn_sq, 30.0), true);
+    push(ControlId::FontSizeNext, RectF::new(ctrl_x + ctrl_w - btn_sq, y, btn_sq, 30.0), true);
     y += 36.0;
     push(ControlId::PillIconToggle, RectF::new(ctrl_x, y, ctrl_w, 30.0), true);
     y += 36.0;

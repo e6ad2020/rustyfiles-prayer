@@ -286,14 +286,22 @@ impl DockSlotPref {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DockPositionPref {
+    Start,
     #[default]
     Before,
     After,
 }
 
 impl DockPositionPref {
+    pub const ALL: &'static [DockPositionPref] = &[
+        DockPositionPref::Start,
+        DockPositionPref::Before,
+        DockPositionPref::After,
+    ];
+
     pub fn as_wire_str(self) -> &'static str {
         match self {
+            DockPositionPref::Start => "start",
             DockPositionPref::Before => "before",
             DockPositionPref::After => "after",
         }
@@ -301,14 +309,62 @@ impl DockPositionPref {
 
     pub fn label(self, slot: DockSlotPref, ar: bool) -> &'static str {
         match (slot, self, ar) {
+            (DockSlotPref::Right, DockPositionPref::Start, false) => "Far left of island",
             (DockSlotPref::Right, DockPositionPref::Before, false) => "Before Clock",
             (DockSlotPref::Right, DockPositionPref::After, false) => "After Clock",
+            (DockSlotPref::Left, DockPositionPref::Start, false) => "After Search",
             (DockSlotPref::Left, DockPositionPref::Before, false) => "Before Weather",
             (DockSlotPref::Left, DockPositionPref::After, false) => "After Weather",
+            (DockSlotPref::Right, DockPositionPref::Start, true) => "أقصى يسار الجزيرة",
             (DockSlotPref::Right, DockPositionPref::Before, true) => "قبل الساعة",
             (DockSlotPref::Right, DockPositionPref::After, true) => "بعد الساعة",
+            (DockSlotPref::Left, DockPositionPref::Start, true) => "بعد البحث",
             (DockSlotPref::Left, DockPositionPref::Before, true) => "قبل الطقس",
             (DockSlotPref::Left, DockPositionPref::After, true) => "بعد الطقس",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontSizePref {
+    #[default]
+    Normal,
+    Large,
+    Xlarge,
+}
+
+impl FontSizePref {
+    pub const ALL: &'static [FontSizePref] = &[
+        FontSizePref::Normal,
+        FontSizePref::Large,
+        FontSizePref::Xlarge,
+    ];
+
+    pub fn as_wire_str(self) -> &'static str {
+        match self {
+            FontSizePref::Normal => "normal",
+            FontSizePref::Large => "large",
+            FontSizePref::Xlarge => "xlarge",
+        }
+    }
+
+    pub fn width_scale(self) -> f32 {
+        match self {
+            FontSizePref::Normal => 1.0,
+            FontSizePref::Large => 1.15,
+            FontSizePref::Xlarge => 1.30,
+        }
+    }
+
+    pub fn label(self, ar: bool) -> &'static str {
+        match (self, ar) {
+            (FontSizePref::Normal, false) => "Normal",
+            (FontSizePref::Large, false) => "Large",
+            (FontSizePref::Xlarge, false) => "Extra Large",
+            (FontSizePref::Normal, true) => "عادي",
+            (FontSizePref::Large, true) => "كبير",
+            (FontSizePref::Xlarge, true) => "كبير جداً",
         }
     }
 }
@@ -412,6 +468,8 @@ pub struct Config {
     #[serde(default)]
     pub pill_style: PillStylePref,
     #[serde(default)]
+    pub font_size: FontSizePref,
+    #[serde(default)]
     pub countdown_format: CountdownFormatPref,
     #[serde(default = "default_show_seconds")]
     pub show_seconds_under_secs: u32,
@@ -450,6 +508,7 @@ impl Default for Config {
             dock_position: DockPositionPref::default(),
             show_pill_icon: true,
             pill_style: PillStylePref::default(),
+            font_size: FontSizePref::default(),
             countdown_format: CountdownFormatPref::default(),
             show_seconds_under_secs: default_show_seconds(),
             show_sunrise: true,
