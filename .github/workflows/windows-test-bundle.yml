@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       run_tests:
-        description: "Run cargo test in rustyfiles and rustyfiles-prayer before packaging"
+        description: "Run cargo test in rustyfiles and rustyfiles-prayer in parallel"
         required: false
         type: boolean
         default: true
@@ -33,19 +33,10 @@ jobs:
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
+          shared-key: bundle-x64
           workspaces: |
             rustyfiles -> target
             rustyfiles-prayer -> target
-
-      - name: Test rustyfiles workspace
-        if: ${{ inputs.run_tests }}
-        working-directory: rustyfiles
-        run: cargo test --workspace
-
-      - name: Test rustyfiles-prayer
-        if: ${{ inputs.run_tests }}
-        working-directory: rustyfiles-prayer
-        run: cargo test
 
       - name: Build rustyfiles (fast profile)
         working-directory: rustyfiles
@@ -71,3 +62,40 @@ jobs:
           name: rustyfiles-prayer-windows-x64-test-bundle
           path: bundle
           if-no-files-found: error
+
+  test:
+    if: ${{ inputs.run_tests }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout rustyfiles fork (dock-widget-ipc)
+        uses: actions/checkout@v4
+        with:
+          repository: e6ad2020/rustyfiles
+          ref: dock-widget-ipc
+          path: rustyfiles
+
+      - name: Checkout rustyfiles-prayer
+        uses: actions/checkout@v4
+        with:
+          path: rustyfiles-prayer
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test-x64
+          workspaces: |
+            rustyfiles -> target
+            rustyfiles-prayer -> target
+
+      - name: Test rustyfiles workspace
+        working-directory: rustyfiles
+        run: cargo test --workspace
+
+      - name: Test rustyfiles-prayer
+        working-directory: rustyfiles-prayer
+        run: cargo test
